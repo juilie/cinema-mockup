@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="index.css">
+    <title>Low Cinema</title>
+</head>
+<body>
+    <div class="container">
+        <h1><img src="assets/fillm.gif" width="50px" alt="Popcorn">Welcome to Low Cinema<img src="assets/fillm.gif" width="50px" alt="Popcorn"></h1>
+
+        <div class="separator"></div>
+        <div class="info">
+            <!-- <div class="nav">
+                <a href="#">Calendar</a>
+                <a href="#">Tickets</a>
+                <a href="#">Merchandise</a>
+                <a href="#">About</a>
+            </div> -->
+            <div class="description">
+                <!-- FOR ALL YOUR CINEMA NEEDS
+                <p>We present: Romantic comedies  •  Sports movies • Legal thrillers  •  Technicolor musicals • Action  •  Observational documentaries • and more!</p> -->
+                <img src="assets/description.jpg" class="description-image">
+            </div>
+            <img src="assets/69402a0bdca47.jpg" width="150px" alt="Low Cinema Logo">
+        </div>
+        <div class="links">
+            <a href="#">
+                <img src="assets/links/6940393a9b15a.jpg" width="200px" alt="Low Cinema Links">
+                <canvas class="shader-canvas"></canvas>
+            </a>
+            <a href="#">
+                <img src="assets/links/6940396e10042.jpg" width="200px" alt="Low Cinema Links">
+                <canvas class="shader-canvas"></canvas>
+            </a>
+            <a href="#">
+                <img src="assets/links/about.png" width="200px" alt="Low Cinema Links">
+                <canvas class="shader-canvas"></canvas>
+            </a>
+            <a href="#">
+                <img src="assets/links/merch.png" width="200px" alt="Low Cinema Links">
+                <canvas class="shader-canvas"></canvas>
+            </a>
+        </div>
+
+        <div class="separator"></div>
+
+        <img src="assets/dither_it_lowcinemabanner.png" width="250px"Low Cinema Banner">
+        <img src="assets/ridgewood.png" alt="Ridgewood, NY">
+    </div>
+
+<script>
+// Mario 64 Painting Portal Shader
+const vertexShaderSource = `
+    attribute vec2 a_position;
+    attribute vec2 a_texCoord;
+    varying vec2 v_texCoord;
+    void main() {
+        gl_Position = vec4(a_position, 0.0, 1.0);
+        v_texCoord = a_texCoord;
+    }
+`;
+
+const fragmentShaderSource = `
+    precision mediump float;
+    varying vec2 v_texCoord;
+    uniform sampler2D u_image;
+    uniform float u_time;
+    uniform vec2 u_resolution;
+    uniform vec2 u_mouse;
+    
+    // Pixelate helper
+    vec2 pixelate(vec2 uv, float pixels) {
+        return floor(uv * pixels) / pixels;
+    }
+    
+    // Quantize to N levels (color banding)
+    vec3 quantize(vec3 color, float levels) {
+        return floor(color * levels + 0.5) / levels;
+    }
+    
+    // Stepped sine (chunky waves)
+    float stepSin(float x, float steps) {
+        return floor(sin(x) * steps + 0.5) / steps;
+    }
+    
+    void main() {
+        // Pixelate the coordinates for that chunky look
+        float pixelSize = 64.0;
+        vec2 uv = pixelate(v_texCoord, pixelSize);
+        
+        // Stepped time for lower framerate feel
+        float t = floor(u_time * 24.0) / 24.0;
+        
+        // Pixelated mouse position too
+        vec2 mouse = pixelate(u_mouse, pixelSize);
+        
+        // Distance from mouse
+        vec2 toMouse = uv - mouse;
+        float dist = length(toMouse);
+        float angle = atan(toMouse.y, toMouse.x);
+        
+        // Chunky stepped ripples - fewer, blockier waves
+        float ripple1 = stepSin(dist * 20.0 - t * 5.0, 4.0) * 0.035;
+        float ripple2 = stepSin(dist * 15.0 - t * 4.0 + 1.0, 3.0) * 0.025;
+        
+        // Stepped fade
+        float mouseFade = floor(smoothstep(0.6, 0.0, dist) * 4.0) / 4.0;
+        float rippleStrength = (ripple1 + ripple2) * mouseFade;
+        
+        // Quantized angle for blockier displacement
+        float qAngle = floor(angle / 0.785) * 0.785; // 8 directions like N64
+        vec2 displacement = vec2(cos(qAngle), sin(qAngle)) * rippleStrength;
+        
+        // Final UV with displacement
+        vec2 finalUV = v_texCoord + displacement;
+        
+        // Sample at pixelated position for chunky texture
+        finalUV = pixelate(finalUV, pixelSize);
+        vec3 color = texture2D(u_image, finalUV).rgb;
+        
+        // Posterize colors - that sweet 16-bit color depth
+        color = quantize(color, 8.0);
+        
+        // Blocky shimmer
+        float shimmer = stepSin(dist * 25.0 - t * 5.0, 3.0) * 0.5 + 0.5;
+        shimmer = floor(shimmer * 3.0) / 3.0;
+        shimmer *= mouseFade * 0.25;
+        color += vec3(shimmer * 0.3, shimmer * 0.4, shimmer * 0.5);
+        
+        // Re-quantize after shimmer
+        color = quantize(color, 8.0);
+        
+        gl_FragColor = vec4(color, 1.0);
+    }
+`;
+
+class ShaderOverlay {
+    constructor(canvas, img) {
+        this.canvas = canvas;
+        this.img = img;
+        this.gl = canvas.getContext('webgl');
+        this.isHovering = false;
+        this.startTime = 0;
+        this.animationId = null;
+        this.mouseX = 0.5;
+        this.mouseY = 0.5;
+        
+        if (!this.gl) {
+            console.warn('WebGL not supported');
+            return;
+        }
+        
+        this.init();
+        this.setupEvents();
+    }
+    
+    init() {
+        const gl = this.gl;
+        
+        const vertexShader = this.createShader(gl.VERTEX_SHADER, vertexShaderSource);
+        const fragmentShader = this.createShader(gl.FRAGMENT_SHADER, fragmentShaderSource);
+        
+        this.program = gl.createProgram();
+        gl.attachShader(this.program, vertexShader);
+        gl.attachShader(this.program, fragmentShader);
+        gl.linkProgram(this.program);
+        
+        if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) {
+            console.error('Program link failed:', gl.getProgramInfoLog(this.program));
+            return;
+        }
+        
+        this.positionLocation = gl.getAttribLocation(this.program, 'a_position');
+        this.texCoordLocation = gl.getAttribLocation(this.program, 'a_texCoord');
+        this.timeLocation = gl.getUniformLocation(this.program, 'u_time');
+        this.resolutionLocation = gl.getUniformLocation(this.program, 'u_resolution');
+        this.mouseLocation = gl.getUniformLocation(this.program, 'u_mouse');
+        
+        this.positionBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+            -1, -1, 1, -1, -1, 1,
+            -1, 1, 1, -1, 1, 1
+        ]), gl.STATIC_DRAW);
+        
+        this.texCoordBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.texCoordBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+            0, 1, 1, 1, 0, 0,
+            0, 0, 1, 1, 1, 0
+        ]), gl.STATIC_DRAW);
+        
+        this.texture = gl.createTexture();
+        this.loadTexture();
+    }
+    
+    createShader(type, source) {
+        const gl = this.gl;
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            console.error('Shader compile error:', gl.getShaderInfoLog(shader));
+            gl.deleteShader(shader);
+            return null;
+        }
+        return shader;
+    }
+    
+    loadTexture() {
+        const gl = this.gl;
+        gl.bindTexture(gl.TEXTURE_2D, this.texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        
+        if (this.img.complete) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.img);
+        } else {
+            this.img.onload = () => {
+                gl.bindTexture(gl.TEXTURE_2D, this.texture);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.img);
+            };
+        }
+    }
+    
+    resize() {
+        const rect = this.img.getBoundingClientRect();
+        this.canvas.width = rect.width;
+        this.canvas.height = rect.height;
+        this.gl.viewport(0, 0, rect.width, rect.height);
+    }
+    
+    setupEvents() {
+        const parent = this.canvas.parentElement;
+        
+        // Mouse events
+        parent.addEventListener('mouseenter', (e) => {
+            this.startEffect(e.clientX, e.clientY);
+        });
+        
+        parent.addEventListener('mousemove', (e) => {
+            this.updatePosition(e.clientX, e.clientY);
+        });
+        
+        parent.addEventListener('mouseleave', () => {
+            this.stopEffect();
+        });
+        
+        // Touch events for mobile
+        parent.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            parent.classList.add('touching');
+            const touch = e.touches[0];
+            this.startEffect(touch.clientX, touch.clientY);
+        }, { passive: false });
+        
+        parent.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            this.updatePosition(touch.clientX, touch.clientY);
+        }, { passive: false });
+        
+        parent.addEventListener('touchend', () => {
+            parent.classList.remove('touching');
+            this.stopEffect();
+        });
+    }
+    
+    startEffect(x, y) {
+        this.isHovering = true;
+        this.startTime = performance.now();
+        this.resize();
+        this.updatePosition(x, y);
+        this.render();
+    }
+    
+    stopEffect() {
+        this.isHovering = false;
+        if (this.animationId) {
+            cancelAnimationFrame(this.animationId);
+            this.animationId = null;
+        }
+    }
+    
+    updatePosition(clientX, clientY) {
+        const rect = this.img.getBoundingClientRect();
+        this.mouseX = (clientX - rect.left) / rect.width;
+        this.mouseY = (clientY - rect.top) / rect.height;
+    }
+    
+    render() {
+        if (!this.isHovering) return;
+        
+        const gl = this.gl;
+        const time = (performance.now() - this.startTime) / 1000;
+        
+        gl.useProgram(this.program);
+        
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
+        gl.enableVertexAttribArray(this.positionLocation);
+        gl.vertexAttribPointer(this.positionLocation, 2, gl.FLOAT, false, 0, 0);
+        
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.texCoordBuffer);
+        gl.enableVertexAttribArray(this.texCoordLocation);
+        gl.vertexAttribPointer(this.texCoordLocation, 2, gl.FLOAT, false, 0, 0);
+        
+        gl.uniform1f(this.timeLocation, time);
+        gl.uniform2f(this.resolutionLocation, this.canvas.width, this.canvas.height);
+        gl.uniform2f(this.mouseLocation, this.mouseX, this.mouseY);
+        
+        gl.bindTexture(gl.TEXTURE_2D, this.texture);
+        
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        
+        this.animationId = requestAnimationFrame(() => this.render());
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('.links a').forEach(link => {
+        const img = link.querySelector('img');
+        const canvas = link.querySelector('.shader-canvas');
+        if (img && canvas) {
+            new ShaderOverlay(canvas, img);
+        }
+    });
+});
+</script>
+</body>
+</html>
